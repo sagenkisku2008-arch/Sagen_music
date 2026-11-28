@@ -1,1 +1,447 @@
 
+name: Build Sagen Music APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.5"
+
+      - name: Create Sagen Music App
+        run: |
+          python3 - << 'PYEOF'
+          import os, textwrap
+
+          def write(path, content):
+              os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+              with open(path, "w") as f:
+                  f.write(textwrap.dedent(content).lstrip())
+
+          write("gradle.properties", """
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          """)
+
+          write("settings.gradle.kts", """
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SagenMusic"
+          include(":app")
+          """)
+
+          write("build.gradle.kts", """
+          plugins {
+              id("com.android.application") version "8.2.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.22" apply false
+          }
+          """)
+
+          write("app/build.gradle.kts", """
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.sagen.music"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.sagen.music"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+              buildFeatures {
+                  compose = true
+              }
+              composeOptions {
+                  kotlinCompilerExtensionVersion = "1.5.8"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.12.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
+              implementation("androidx.activity:activity-compose:1.8.2")
+              implementation(platform("androidx.compose:compose-bom:2024.02.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+          }
+          """)
+
+          write("app/src/main/AndroidManifest.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="@string/app_name"
+                  android:roundIcon="@drawable/ic_launcher"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.SagenMusic">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          """)
+
+          write("app/src/main/res/values/strings.xml", """
+          <resources>
+              <string name="app_name">Sagen Music</string>
+          </resources>
+          """)
+
+          write("app/src/main/res/values/themes.xml", """
+          <resources>
+              <style name="Theme.SagenMusic" parent="android:Theme.Material.NoActionBar" />
+          </resources>
+          """)
+
+          write("app/src/main/res/drawable/ic_launcher.xml", """
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#090909"
+                  android:pathData="M54,4A50,50 0 1,1 54,104A50,50 0 1,1 54,4Z" />
+              <path
+                  android:fillColor="#1ED760"
+                  android:pathData="M54,32v28.2c-2.1,-1.2 -4.6,-1.9 -7.2,-1.9c-7.7,0 -14,5.4 -14,12s6.3,12 14,12s14,-5.4 14,-12V44h14V32H54z" />
+          </vector>
+          """)
+
+          write("app/src/main/java/com/sagen/music/MainActivity.kt", """
+          package com.sagen.music
+
+          import android.content.Context
+          import android.content.Intent
+          import android.media.AudioAttributes
+          import android.media.MediaMetadataRetriever
+          import android.media.MediaPlayer
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.PowerManager
+          import androidx.activity.ComponentActivity
+          import androidx.activity.SystemBarStyle
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.enableEdgeToEdge
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.itemsIndexed
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.*
+          import androidx.compose.material.icons.outlined.FavoriteBorder
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.delay
+          import org.json.JSONArray
+          import org.json.JSONObject
+
+          data class SongItem(
+              val uriString: String,
+              val title: String,
+              val artist: String,
+              val durationMs: Long,
+              val isFavorite: Boolean = false
+          )
+
+          val ObsidianBg = Color(0xFF090909)
+          val CardDark = Color(0xFF121613)
+          val NeonGreen = Color(0xFF1ED760)
+          val ForestGlow = Color(0xFF0E3B20)
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  enableEdgeToEdge(
+                      statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                      navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                  )
+                  setContent {
+                      MaterialTheme(colorScheme = darkColorScheme(background = ObsidianBg, surface = CardDark, primary = NeonGreen)) {
+                          SagenMusicScreen()
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun SagenMusicScreen() {
+              val context = LocalContext.current
+              var songs by remember { mutableStateOf(loadSongs(context)) }
+              var searchQuery by remember { mutableStateOf("") }
+              var showFavoritesOnly by remember { mutableStateOf(false) }
+              var currentIndex by remember { mutableIntStateOf(-1) }
+              var isPlaying by remember { mutableStateOf(false) }
+              var currentPosMs by remember { mutableLongStateOf(0L) }
+              var totalDurationMs by remember { mutableLongStateOf(0L) }
+              var isShuffle by remember { mutableStateOf(false) }
+              var repeatMode by remember { mutableIntStateOf(0) }
+              var sliderPosition by remember { mutableFloatStateOf(0f) }
+              var isSeeking by remember { mutableStateOf(false) }
+
+              val mediaPlayer = remember {
+                  MediaPlayer().apply {
+                      setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
+                      setAudioAttributes(
+                          AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_MEDIA)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                              .build()
+                      )
+                  }
+              }
+
+              fun playSongAt(index: Int) {
+                  if (index !in songs.indices) return
+                  val song = songs[index]
+                  try {
+                      mediaPlayer.reset()
+                      mediaPlayer.setDataSource(context, Uri.parse(song.uriString))
+                      mediaPlayer.prepare()
+                      mediaPlayer.start()
+                      currentIndex = index
+                      isPlaying = true
+                      totalDurationMs = mediaPlayer.duration.toLong().coerceAtLeast(song.durationMs)
+                      currentPosMs = 0L
+                      sliderPosition = 0f
+                  } catch (_: Exception) {
+                      isPlaying = false
+                  }
+              }
+
+              fun playNext() {
+                  if (songs.isEmpty()) return
+                  val nextIdx = when {
+                      repeatMode == 2 && currentIndex in songs.indices -> currentIndex
+                      isShuffle && songs.size > 1 -> songs.indices.filter { it != currentIndex }.random()
+                      currentIndex + 1 < songs.size -> currentIndex + 1
+                      repeatMode == 1 -> 0
+                      else -> -1
+                  }
+                  if (nextIdx != -1) playSongAt(nextIdx) else isPlaying = false
+              }
+
+              fun playPrevious() {
+                  if (songs.isEmpty()) return
+                  if (currentPosMs > 3000L) {
+                      mediaPlayer.seekTo(0)
+                      currentPosMs = 0L
+                      sliderPosition = 0f
+                  } else {
+                      val prevIdx = if (currentIndex - 1 >= 0) currentIndex - 1 else songs.lastIndex
+                      playSongAt(prevIdx)
+                  }
+              }
+
+              DisposableEffect(Unit) {
+                  mediaPlayer.setOnCompletionListener { playNext() }
+                  onDispose { mediaPlayer.release() }
+              }
+
+              LaunchedEffect(isPlaying) {
+                  while (isPlaying) {
+                      if (!isSeeking && mediaPlayer.isPlaying) {
+                          currentPosMs = mediaPlayer.currentPosition.toLong()
+                          sliderPosition = currentPosMs.toFloat()
+                      }
+                      delay(300)
+                  }
+              }
+
+              val audioPicker = rememberLauncherForActivityResult(
+                  contract = ActivityResultContracts.OpenMultipleDocuments()
+              ) { uris ->
+                  if (uris.isNotEmpty()) {
+                      val existing = songs.map { it.uriString }.toSet()
+                      val added = uris.filterNot { it.toString() in existing }.map { uri ->
+                          try {
+                              context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                          } catch (_: Exception) {}
+                          extractMetadata(context, uri)
+                      }
+                      if (added.isNotEmpty()) {
+                          songs = songs + added
+                          saveSongs(context, songs)
+                      }
+                  }
+              }
+
+              val filteredSongs = remember(songs, searchQuery, showFavoritesOnly) {
+                  songs.filter { song ->
+                      val matchesFav = !showFavoritesOnly || song.isFavorite
+                      val matchesQuery = searchQuery.isBlank() ||
+                          song.title.contains(searchQuery, ignoreCase = true) ||
+                          song.artist.contains(searchQuery, ignoreCase = true)
+                      matchesFav && matchesQuery
+                  }
+              }
+
+              val currentSong = songs.getOrNull(currentIndex)
+
+              Scaffold(
+                  containerColor = ObsidianBg,
+                  bottomBar = {
+                      Surface(
+                          color = Color(0xFF101411),
+                          shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                          tonalElevation = 8.dp
+                      ) {
+                          Column(modifier = Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Box(
+                                      modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(ForestGlow),
+                                      contentAlignment = Alignment.Center
+                                  ) {
+                                      Icon(Icons.Filled.MusicNote, contentDescription = null, tint = NeonGreen)
+                                  }
+                                  Spacer(Modifier.width(12.dp))
+                                  Column(modifier = Modifier.weight(1f)) {
+                                      Text(
+                                          text = currentSong?.title ?: "No song selected",
+                                          color = Color.White,
+                                          fontWeight = FontWeight.SemiBold,
+                                          fontSize = 14.sp,
+                                          maxLines = 1,
+                                          overflow = TextOverflow.Ellipsis
+                                      )
+                                      Text(
+                                          text = currentSong?.artist ?: "SAGEN MUSIC",
+                                          color = NeonGreen,
+                                          fontSize = 11.sp,
+                                          maxLines = 1,
+                                          overflow = TextOverflow.Ellipsis
+                                      )
+                                  }
+                              }
+
+                              Slider(
+                                  value = sliderPosition,
+                                  onValueChange = {
+                                      isSeeking = true
+                                      sliderPosition = it
+                                  },
+                                  onValueChangeFinished = {
+                                      isSeeking = false
+                                      if (currentSong != null) {
+                                          mediaPlayer.seekTo(sliderPosition.toInt())
+                                          currentPosMs = sliderPosition.toLong()
+                                      }
+                                  },
+                                  valueRange = 0f..(totalDurationMs.coerceAtLeast(1L).toFloat()),
+                                  colors = SliderDefaults.colors(
+                                      thumbColor = NeonGreen,
+                                      activeTrackColor = NeonGreen,
+                                      inactiveTrackColor = Color(0xFF263029)
+                                  ),
+                                  modifier = Modifier.fillMaxWidth().height(26.dp)
+                              )
+
+                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                  Text(formatTime(currentPosMs), color = Color(0xFF8C9990), fontSize = 11.sp)
+                                  Text(formatTime(totalDurationMs), color = Color(0xFF8C9990), fontSize = 11.sp)
+                              }
+
+                              Row(
+                                  modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                  horizontalArrangement = Arrangement.SpaceEvenly,
+                                  verticalAlignment = Alignment.CenterVertically
+                              ) {
+                                  IconButton(onClick = { isShuffle = !isShuffle }) {
+                                      Icon(
+                                          Icons.Filled.Shuffle,
+                                          contentDescription = null,
+                                          tint = if (isShuffle) NeonGreen else Color(0xFF7D8A81)
+                                      )
+                                  }
+                                  IconButton(onClick = { playPrevious() }) {
+                                      Icon(Icons.Filled.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                                  }
+                                  Box(
+                                      modifier = Modifier
+                                          .size(52.dp)
+                                          .clip(CircleShape)
+                                          .background(NeonGreen)
+                                          .clickable {
+                                              if (currentSong == null && songs.isNotEmpty()) {
+                                                  playSongAt(0)
+                                              } else if (currentSong != null) {
+                                                  if (isPlaying) {
+                                                      mediaPlayer.pause()
+                                                      isPlaying = false
+                                                  } else {
+                                                      mediaPlayer.start()
+                                                      isPlaying = true
+                               
